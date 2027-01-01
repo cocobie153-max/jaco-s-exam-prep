@@ -1,0 +1,325 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL HELPERS ====================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Allows any authenticated Firebase user (Anonymous or Google) to access ONLY their own records
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Owner Admin: STRICTLY locked to verified Google email matching the app creator/owner
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'jacobmsda153@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDistrict(d) {
+      return d is string && d in [
+        'Aizawl',
+        'Lunglei',
+        'Siaha',
+        'Champhai',
+        'Kolasib',
+        'Serchhip',
+        'Lawngtlai',
+        'Mamit',
+        'Saitual',
+        'Khawzawl',
+        'Hnahthial'
+      ];
+    }
+
+    function isValidLanguage(l) {
+      return l is string && l in [
+        'Mizo',
+        'English',
+        'Hindi',
+        'Bengali',
+        'Assamese',
+        'Nepali',
+        'Manipuri',
+        'Khasi',
+        'Garo',
+        'Hmar',
+        'Lai',
+        'Mara',
+        'Paite',
+        'Thadou-Kuki',
+        'Other'
+      ];
+    }
+
+    function isValidUserStatus(s) {
+      return s is string && s in ['active', 'pending', 'blocked'];
+    }
+
+    function isValidMobileHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    // ==================== ENTITY VALIDATION BLUEPRINTS ====================
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.mobile is string && data.mobile.size() == 10 && data.mobile.matches('^[6-9][0-9]{9}$')
+        && isValidMobileHash(data.mobileHash)
+        && isValidDistrict(data.district)
+        && isValidLanguage(data.language)
+        && data.pinHash is string && data.pinHash.size() >= 16 && data.pinHash.size() <= 200
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && isValidUserStatus(data.status)
+        && data.totalSolved is number && data.totalSolved >= 0 && data.totalSolved <= 100000
+        && data.totalCorrect is number && data.totalCorrect >= 0 && data.totalCorrect <= data.totalSolved
+        && data.streak is number && data.streak >= 0 && data.streak <= 3650
+        && data.bestMockScore is number && data.bestMockScore >= 0 && data.bestMockScore <= 500
+        && data.bestMockOutOf is number && data.bestMockOutOf >= 1 && data.bestMockOutOf <= 500
+        && data.testsTaken is number && data.testsTaken >= 0 && data.testsTaken <= 10000
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp
+        && data.lastActiveAt is timestamp;
+    }
+
+    function isValidMobileIndex(data) {
+      return data.keys().hasAll(['uid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMockAttempt(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.testType is string && data.testType.size() >= 1 && data.testType.size() <= 80
+        && data.score is number && data.score >= 0 && data.score <= data.maxScore
+        && data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 500
+        && data.correct is number && data.correct >= 0 && data.correct <= 200
+        && data.wrong is number && data.wrong >= 0 && data.wrong <= 200
+        && data.skipped is number && data.skipped >= 0 && data.skipped <= 200
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400
+        && data.negativeMarking is bool
+        && data.takenAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && isValidDistrict(data.district)
+        && data.bestMockScore is number && data.bestMockScore >= 0 && data.bestMockScore <= 500
+        && data.bestMockOutOf is number && data.bestMockOutOf >= 1 && data.bestMockOutOf <= 500
+        && data.normalizedOutOf300 is number && data.normalizedOutOf300 >= 0 && data.normalizedOutOf300 <= 300
+        && data.totalSolved is number && data.totalSolved >= 0 && data.totalSolved <= 100000
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.testsTaken is number && data.testsTaken >= 0 && data.testsTaken <= 10000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedback(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 10))
+        && data.district is string && data.district.size() >= 1 && data.district.size() <= 40
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.message is string && data.message.size() >= 4 && data.message.size() <= 1500
+        && data.createdAt is timestamp;
+    }
+
+    // ==================== USERS (PII ISOLATED) ====================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll([
+          'uid', 'name', 'mobile', 'mobileHash', 'district', 'language',
+          'pinHash', 'status', 'totalSolved', 'totalCorrect', 'streak',
+          'bestMockScore', 'bestMockOutOf', 'testsTaken',
+          'createdAt', 'lastLoginAt', 'lastActiveAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid', 'name', 'mobile', 'mobileHash', 'district', 'language',
+          'pinHash', 'email', 'status', 'totalSolved', 'totalCorrect', 'streak',
+          'bestMockScore', 'bestMockOutOf', 'testsTaken',
+          'createdAt', 'lastLoginAt', 'lastActiveAt'
+        ])
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().totalSolved == 0
+        && incoming().totalCorrect == 0
+        && incoming().testsTaken == 0
+        && incoming().bestMockScore == 0
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time
+        && incoming().lastActiveAt == request.time
+        && existsAfter(/databases/$(database)/documents/mobileIndex/$(incoming().mobileHash));
+
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().mobile == existing().mobile
+        && incoming().mobileHash == existing().mobileHash
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastActiveAt']))
+          || (
+            isOwner(userId)
+            && existing().status != 'blocked'
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['name', 'district', 'language', 'lastActiveAt'])
+                && incoming().lastActiveAt == request.time
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'lastActiveAt'])
+                && incoming().lastLoginAt == request.time
+                && incoming().lastActiveAt == request.time
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'totalSolved', 'totalCorrect', 'streak', 'bestMockScore',
+                  'bestMockOutOf', 'testsTaken', 'lastActiveAt'
+                ])
+                && incoming().totalSolved >= existing().totalSolved
+                && incoming().totalCorrect >= existing().totalCorrect
+                && incoming().testsTaken >= existing().testsTaken
+                && incoming().lastActiveAt == request.time
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['pinHash', 'lastActiveAt'])
+                && incoming().lastActiveAt == request.time
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Mock Test Attempts Subcollection
+      match /mockAttempts/{attemptId} {
+        allow get: if isValidId(userId) && isValidId(attemptId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+        allow create: if isValidId(userId) && isValidId(attemptId)
+          && isOwner(userId)
+          && incoming().keys().hasAll([
+            'uid', 'testType', 'score', 'maxScore', 'correct', 'wrong',
+            'skipped', 'accuracy', 'durationSec', 'negativeMarking', 'takenAt'
+          ])
+          && incoming().keys().hasOnly([
+            'uid', 'testType', 'score', 'maxScore', 'correct', 'wrong',
+            'skipped', 'accuracy', 'durationSec', 'negativeMarking', 'takenAt'
+          ])
+          && isValidMockAttempt(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().takenAt == request.time
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.status != 'blocked';
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(attemptId) && isAdmin();
+      }
+    }
+
+    // ==================== MOBILE UNIQUENESS INDEX ====================
+    match /mobileIndex/{mobileHash} {
+      allow get: if isValidMobileHash(mobileHash) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if false;
+
+      allow create: if isValidMobileHash(mobileHash)
+        && isSignedIn()
+        && isValidMobileIndex(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/mobileIndex/$(mobileHash))
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if false;
+      allow delete: if isValidMobileHash(mobileHash) && isAdmin();
+    }
+
+    // ==================== PUBLIC LEADERBOARD (NO PII) ====================
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll([
+          'uid', 'name', 'district', 'bestMockScore', 'bestMockOutOf',
+          'normalizedOutOf300', 'totalSolved', 'accuracy', 'testsTaken', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid', 'name', 'district', 'bestMockScore', 'bestMockOutOf',
+          'normalizedOutOf300', 'totalSolved', 'accuracy', 'testsTaken', 'updatedAt'
+        ])
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/users/$(userId)).data.status != 'blocked';
+
+      allow update: if isValidId(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == existing().uid
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'district', 'bestMockScore', 'bestMockOutOf',
+              'normalizedOutOf300', 'totalSolved', 'accuracy', 'testsTaken', 'updatedAt'
+            ])
+            && incoming().updatedAt == request.time
+            && getAfter(/databases/$(database)/documents/users/$(userId)).data.status != 'blocked'
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ==================== FEEDBACK (ADMIN READ ONLY) ====================
+    match /feedback/{feedbackId} {
+      allow get: if isValidId(feedbackId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(feedbackId)
+        && isSignedIn()
+        && incoming().keys().hasAll(['uid', 'name', 'district', 'category', 'message', 'createdAt'])
+        && incoming().keys().hasOnly(['uid', 'name', 'mobile', 'district', 'category', 'message', 'createdAt'])
+        && isValidFeedback(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(feedbackId) && isAdmin();
+    }
+  }
+}

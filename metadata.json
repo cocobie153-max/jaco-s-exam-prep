@@ -1,0 +1,6 @@
+{
+  "name": "Jaco's Exam Prep",
+  "description": "Mobile-first Mizoram Police Constable exam preparation app by Jaco's with 1000+ probable questions, mock tests, past pattern questions, full notes, AI tutor, AI interview simulator, study plan, and physical tracker.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

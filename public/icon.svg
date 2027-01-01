@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Jaco's Exam Prep icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e3a8a" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2dd4bf" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
+  <rect x="44" y="44" width="424" height="424" rx="84" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="6" />
+  <!-- Modern open book + progress chevron (unofficial study emblem) -->
+  <path d="M126 322c44-22 86-22 130 2 44-24 86-24 130-2v54c-44-22-86-22-130 2-44-24-86-24-130-2z" fill="#ffffff" />
+  <path d="M126 266c44-22 86-22 130 2 44-24 86-24 130-2v44c-44-22-86-22-130 2-44-24-86-24-130-2z" fill="#e2e8f0" />
+  <path d="M256 268v110" stroke="#0f172a" stroke-width="8" stroke-linecap="round" />
+  <!-- Progress star/chevron above book -->
+  <path d="M174 198l58 48 106-112" fill="none" stroke="url(#accent)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Subtle J monogram dot -->
+  <circle cx="256" cy="422" r="9" fill="#38bdf8" />
+</svg>

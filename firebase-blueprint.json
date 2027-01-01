@@ -1,0 +1,347 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private candidate account profile containing PII (mobile, name) and salted PBKDF2 PIN hash. Readable only by owner or verified Admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the candidate.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Full name of the candidate.",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "mobile": {
+          "type": "string",
+          "description": "10-digit Indian mobile number.",
+          "pattern": "^[6-9][0-9]{9}$",
+          "maxLength": 10
+        },
+        "mobileHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of normalized mobile number for uniqueness lock.",
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "district": {
+          "type": "string",
+          "description": "Mizoram district name.",
+          "enum": [
+            "Aizawl",
+            "Lunglei",
+            "Siaha",
+            "Champhai",
+            "Kolasib",
+            "Serchhip",
+            "Lawngtlai",
+            "Mamit",
+            "Saitual",
+            "Khawzawl",
+            "Hnahthial"
+          ]
+        },
+        "language": {
+          "type": "string",
+          "description": "Preferred explanation and AI answer language.",
+          "enum": [
+            "Mizo",
+            "English",
+            "Hindi",
+            "Bengali",
+            "Assamese",
+            "Nepali",
+            "Manipuri",
+            "Khasi",
+            "Garo",
+            "Hmar",
+            "Lai",
+            "Mara",
+            "Paite",
+            "Thadou-Kuki",
+            "Other"
+          ]
+        },
+        "pinHash": {
+          "type": "string",
+          "description": "Salted PBKDF2-SHA256 hash of 4-digit PIN (never plain text).",
+          "maxLength": 200
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email linked to Firebase Auth.",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "description": "Account status controlled by owner admin.",
+          "enum": ["active", "pending", "blocked"]
+        },
+        "totalSolved": {
+          "type": "number",
+          "description": "Total questions solved."
+        },
+        "totalCorrect": {
+          "type": "number",
+          "description": "Total questions answered correctly."
+        },
+        "streak": {
+          "type": "number",
+          "description": "Consecutive daily study streak."
+        },
+        "bestMockScore": {
+          "type": "number",
+          "description": "Best mock test score achieved."
+        },
+        "bestMockOutOf": {
+          "type": "number",
+          "description": "Maximum marks of best mock test."
+        },
+        "testsTaken": {
+          "type": "number",
+          "description": "Total mock tests completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account was created."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest login."
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest activity."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "mobile",
+        "mobileHash",
+        "district",
+        "language",
+        "pinHash",
+        "status",
+        "totalSolved",
+        "totalCorrect",
+        "streak",
+        "bestMockScore",
+        "bestMockOutOf",
+        "testsTaken",
+        "createdAt",
+        "lastLoginAt",
+        "lastActiveAt"
+      ]
+    },
+    "MobileIndex": {
+      "title": "MobileIndex",
+      "description": "Uniqueness lock ensuring one mobile number maps to one candidate account.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "MockAttempt": {
+      "title": "MockAttempt",
+      "description": "Individual mock test attempt stored inside a candidate's subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "testType": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "correct": {
+          "type": "number"
+        },
+        "wrong": {
+          "type": "number"
+        },
+        "skipped": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "negativeMarking": {
+          "type": "boolean"
+        },
+        "takenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "testType",
+        "score",
+        "maxScore",
+        "correct",
+        "wrong",
+        "skipped",
+        "accuracy",
+        "durationSec",
+        "negativeMarking",
+        "takenAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Publicly readable PII-free leaderboard summary for district rankings (no mobile, email, or PIN hash).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "district": {
+          "type": "string",
+          "enum": [
+            "Aizawl",
+            "Lunglei",
+            "Siaha",
+            "Champhai",
+            "Kolasib",
+            "Serchhip",
+            "Lawngtlai",
+            "Mamit",
+            "Saitual",
+            "Khawzawl",
+            "Hnahthial"
+          ]
+        },
+        "bestMockScore": {
+          "type": "number"
+        },
+        "bestMockOutOf": {
+          "type": "number"
+        },
+        "normalizedOutOf300": {
+          "type": "number"
+        },
+        "totalSolved": {
+          "type": "number"
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "testsTaken": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "district",
+        "bestMockScore",
+        "bestMockOutOf",
+        "normalizedOutOf300",
+        "totalSolved",
+        "accuracy",
+        "testsTaken",
+        "updatedAt"
+      ]
+    },
+    "FeedbackEntry": {
+      "title": "FeedbackEntry",
+      "description": "Student feedback or suggestion submitted to the owner. Readable and deletable only by verified Admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "mobile": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "district": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "message": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 1500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "district", "category", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private candidate account profiles containing mobile number and hashed 4-digit PIN. Owner or verified Admin only."
+    },
+    "/users/{userId}/mockAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/MockAttempt" },
+      "description": "History of mock tests taken by the candidate. Owner or verified Admin only."
+    },
+    "/mobileIndex/{mobileHash}": {
+      "schema": { "$ref": "#/entities/MobileIndex" },
+      "description": "Uniqueness lock mapping SHA-256 mobile hash to Firebase UID so one mobile number equals one account."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "PII-free district leaderboard summary (no mobile, email, or PIN hash)."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackEntry" },
+      "description": "User feedback and suggestions. Readable and manageable only by verified Admin."
+    }
+  }
+}
