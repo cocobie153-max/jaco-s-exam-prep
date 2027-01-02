@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, Sparkles, RotateCcw, BookOpen } from 'lucide-react';
+import { Send, Sparkles, RotateCcw, BookOpen, Loader2 } from 'lucide-react';
 import {
   SUBJECTS,
   type AIContextPayload,
@@ -102,8 +102,11 @@ export const AITutorView: React.FC<AITutorViewProps> = ({
         topic: initialContext?.topic || 'High-Probability Constable Exam Topics',
         language,
         difficulty,
-        count: difficulty === 'Hard' ? 5 : 10,
+        count: 10,
       });
+      if (!Array.isArray(questions) || questions.length === 0) {
+        throw new Error('No questions were returned. Please try again.');
+      }
       setGenerated(questions);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to generate questions.');
@@ -198,17 +201,18 @@ export const AITutorView: React.FC<AITutorViewProps> = ({
           type="button"
           disabled={genLoading}
           onClick={() => handleGenerate('Normal')}
-          className="min-h-[40px] px-3.5 rounded-xl bg-[#0B1F44] hover:bg-[#102A5C] text-white text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+          className="min-h-[40px] px-3.5 rounded-xl bg-[#0B1F44] hover:bg-[#102A5C] text-white text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
         >
-          <Sparkles className="w-3.5 h-3.5" />
-          {genLoading ? 'Generating...' : 'Generate 10 Questions'}
+          {genLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+          {genLoading ? 'Generating questions...' : 'Generate 10 Questions'}
         </button>
         <button
           type="button"
           disabled={genLoading}
           onClick={() => handleGenerate('Hard')}
-          className="min-h-[40px] px-3.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[40px] px-3.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
         >
+          {genLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           Generate Hard Questions
         </button>
       </div>
@@ -259,8 +263,9 @@ export const AITutorView: React.FC<AITutorViewProps> = ({
         )}
         {loading && (
           <div className="flex justify-start">
-            <div className="bg-[#F4F7FB] border border-[#DCE4F0] rounded-2xl px-4 py-3 text-sm text-slate-500">
-              Thinking in {language}...
+            <div className="bg-[#F4F7FB] border border-[#DCE4F0] rounded-2xl px-4 py-3 text-sm text-[#1D4ED8] inline-flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <span>Thinking in {language}...</span>
             </div>
           </div>
         )}
@@ -305,6 +310,12 @@ export const AITutorView: React.FC<AITutorViewProps> = ({
       </form>
 
       {/* Generated MCQs Output */}
+      {genLoading && (
+        <div className="bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3.5 text-sm font-medium text-[#1D4ED8] inline-flex items-center gap-2.5 w-full">
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>Generating questions... (10 MCQs with {language} solutions)</span>
+        </div>
+      )}
       {generated.length > 0 && (
         <div className="space-y-3">
           <h2 className="text-base font-bold text-[#0B1F44]">

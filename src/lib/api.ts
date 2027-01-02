@@ -33,6 +33,7 @@ async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
   bearer?: string | null,
+  timeoutMs = 45000,
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -41,12 +42,38 @@ async function apiRequest<T>(
   if (bearer) {
     headers.Authorization = `Bearer ${bearer}`;
   }
-  const res = await fetch(path, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(path, { ...options, headers, signal: controller.signal });
+    const rawText = await res.text();
+    let data: Record<string, unknown> = {};
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        data = {};
+      }
+    }
+    if (!res.ok) {
+      throw new Error(
+        typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Request failed (${res.status}). Please try again.`,
+      );
+    }
+    if (!rawText || Object.keys(data).length === 0) {
+      throw new Error('Server returned an empty response. Please try again.');
+    }
+    return data as T;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Request timed out. Please check your internet connection and try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return data as T;
 }
 
 // Auth

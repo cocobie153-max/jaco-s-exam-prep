@@ -315,9 +315,11 @@ function csvCell(val: unknown): string {
   return `"${escaped.replace(/"/g, '""')}"`;
 }
 
+const FALLBACK_GEMINI_MODEL = 'gemini-helium';
+
 function getGeminiErrorMessage(err: unknown): { status: number; message: string } {
   const msg = err instanceof Error ? err.message : String(err);
-  if (/API_KEY_INVALID|401|403|PERMISSION_DENIED/i.test(msg)) {
+  if (/API_KEY_INVALID|401|403|PERMISSION_DENIED|API key not valid/i.test(msg)) {
     return {
       status: 503,
       message: 'AI service key is missing or invalid. Please check your GEMINI_API_KEY in Settings > Secrets.',
@@ -326,13 +328,74 @@ function getGeminiErrorMessage(err: unknown): { status: number; message: string 
   if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
     return {
       status: 429,
-      message: 'AI quota limit reached right now. Please try again shortly.',
+      message: 'AI quota limit reached right now. Please wait a moment and try again.',
+    };
+  }
+  if (/404|NOT_FOUND|model.*not found/i.test(msg)) {
+    return {
+      status: 502,
+      message: 'The selected AI model is temporarily unavailable. Please try again in a moment.',
+    };
+  }
+  if (/SyntaxError|JSON/i.test(msg)) {
+    return {
+      status: 502,
+      message: 'AI returned an unexpected format. Please tap retry to generate again.',
     };
   }
   return {
     status: 502,
-    message: 'Unable to reach AI service right now. Please try again.',
+    message: 'Unable to reach AI service right now. Please check your internet and try again.',
   };
+}
+
+function parseJsonLoose(raw: string): Record<string, unknown> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    return JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced?.[1]) {
+      return JSON.parse(fenced[1].trim()) as Record<string, unknown>;
+    }
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
+    }
+    throw new SyntaxError('Invalid JSON response from AI');
+  }
+}
+
+type NonStreamingModelInteractionParams = {
+  model: string;
+  input: string;
+  system_instruction?: string;
+  generation_config?: { thinking_level?: 'minimal' | 'low' | 'medium' | 'high' };
+  store?: boolean;
+  response_format?: {
+    type: 'text';
+    mime_type: 'application/json';
+    schema: Record<string, unknown>;
+  };
+};
+
+async function createInteractionWithFallback(params: NonStreamingModelInteractionParams) {
+  try {
+    return await ai.interactions.create({ ...params, stream: false });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/404|NOT_FOUND|model.*not found/i.test(msg) && params.model !== FALLBACK_GEMINI_MODEL) {
+      console.warn(`[AI] Model ${params.model} unavailable, retrying with ${FALLBACK_GEMINI_MODEL}`);
+      return await ai.interactions.create({
+        ...params,
+        model: FALLBACK_GEMINI_MODEL,
+        stream: false,
+      });
+    }
+    throw err;
+  }
 }
 
 const app = express();
@@ -817,13 +880,20 @@ app.post('/api/ai/ask', rateLimit('ai-ask', 40, 60 * 1000), async (req, res) => 
       answer: 'Answer clearly, accurately, and step-by-step for a Class 10 (HSLC) student preparing for the Mizoram Police Constable exam.',
     };
 
+    const scriptRule =
+      language === 'Hindi'
+        ? '- When explaining in Hindi, use clear, simple Devanagari script (हिंदी में लिखें).'
+        : language === 'Mizo'
+          ? '- When explaining in Mizo, use clear, simple, natural Mizo (putting key English exam terms in brackets where helpful).'
+          : `- Always explain clearly in ${language}.`;
+
     const systemInstruction = `You are a patient, knowledgeable tutor inside "Jaco's Exam Prep" (created by S. Laljacob Malsawmdawnga) helping candidates prepare for the Mizoram Police Constable written exam (16 January 2027, HSLC Class 10 level, 100 MCQ, 300 marks, 3 hours).
 
 LANGUAGE RULES (CRITICAL):
 - The user's selected explanation language is: ${language}.
-- Always answer in simple, natural, clear ${language}.
+${scriptRule}
 - If the user writes their message in Mizo, respond in simple, natural Mizo (using familiar English technical terms in brackets if helpful).
-- If the user writes in Hindi, respond in simple Hindi.
+- If the user writes in Hindi, respond in simple Hindi (Devanagari script).
 - Keep math formulas, numbers, and MCQ options accurate and easy to read.
 - Do NOT claim any question is leaked or guaranteed from the government.
 - Be encouraging, concise, well-structured with plain headings and bullet points (no raw markdown tables unless simple).
@@ -842,7 +912,7 @@ LANGUAGE RULES (CRITICAL):
       `STUDENT REQUEST:\n${question || 'Please help me understand the study context above.'}`,
     ].filter(Boolean);
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithFallback({
       model: GEMINI_MODEL,
       input: promptParts.join('\n\n'),
       system_instruction: systemInstruction,
@@ -850,29 +920,44 @@ LANGUAGE RULES (CRITICAL):
       store: false,
     });
 
-    res.json({ answer: interaction.output_text?.trim() || 'No response generated. Please try again.' });
+    const text = interaction.output_text?.trim() || '';
+    if (!text) {
+      res.status(502).json({ error: 'AI returned an empty response. Please tap retry.' });
+      return;
+    }
+    res.json({ answer: text });
   } catch (err) {
+    console.error('[AI /api/ai/ask error]', err);
     const mapped = getGeminiErrorMessage(err);
     res.status(mapped.status).json({ error: mapped.message });
   }
 });
 
-app.post('/api/ai/generate-questions', rateLimit('ai-gen', 20, 60 * 1000), async (req, res) => {
+app.post('/api/ai/generate-questions', rateLimit('ai-gen', 25, 60 * 1000), async (req, res) => {
   try {
     const subject = sanitizeText(req.body?.subject, 80) || 'General Knowledge';
-    const topic = sanitizeText(req.body?.topic, 120) || 'Important Exam Topics';
+    const topic = sanitizeText(req.body?.topic, 140) || 'Important Exam Topics';
     const language = sanitizeText(req.body?.language, 40) || 'Mizo';
     const difficulty = req.body?.difficulty === 'Hard' ? 'Hard' : 'Normal';
-    const count = Math.min(10, Math.max(3, Number(req.body?.count) || 5));
+    const count = Math.min(10, Math.max(3, Number(req.body?.count) || 10));
 
-    const interaction = await ai.interactions.create({
+    const explanationScriptHint =
+      language === 'Hindi'
+        ? 'Write every "explanation" in clear, simple Devanagari Hindi (हिंदी में step-by-step समाधान लिखें).'
+        : language === 'Mizo'
+          ? 'Write every "explanation" in clear, simple, natural Mizo with step-by-step reasoning (keeping math symbols/terms easy to follow).'
+          : `Write every "explanation" in clear, simple ${language} with step-by-step reasoning and any helpful exam shortcut.`;
+
+    const interaction = await createInteractionWithFallback({
       model: GEMINI_MODEL,
       input: `Generate exactly ${count} original, factually verified, HSLC Class 10 level Mizoram Police Constable probable MCQs for Subject: "${subject}", Topic: "${topic}", Difficulty: "${difficulty}".
 CRITICAL RULES:
+- Return exactly ${count} questions in the "questions" array.
 - Every "question" and all 4 "options" MUST be written in clear ENGLISH (just like the real exam).
-- Every "explanation" MUST be written in simple, clear ${language} with step-by-step reasoning and any helpful shortcut.
+- ${explanationScriptHint}
 - For "Mizo Language" subject only, questions and options may include Mizo words/sentences as tested in the Mizo proficiency paper.
-- Each question must have exactly 4 distinct options and a valid correctIndex (0, 1, 2, or 3). Verify every math calculation and factual answer carefully before returning.
+- Each question must have exactly 4 distinct options and a valid correctIndex (0, 1, 2, or 3). Verify every calculation and fact carefully before returning.
+- For "Hard" difficulty, make questions conceptually challenging, multi-step, or tricky Class 10 level MCQs (NOT duplicate easy questions).
 - Never claim questions are leaked or officially guaranteed.`,
       system_instruction:
         'You are an experienced Mizoram exam paper setter and educator generating accurate, HSLC Class 10 level probable practice MCQs. Return strictly valid JSON matching the schema.',
@@ -905,14 +990,23 @@ CRITICAL RULES:
       },
     });
 
-    const raw = interaction.output_text?.trim() || '{"questions":[]}';
-    const parsed = JSON.parse(raw) as { questions?: unknown[] };
+    const raw = interaction.output_text?.trim() || '';
+    if (!raw) {
+      res.status(502).json({ error: 'AI returned an empty question set. Please tap retry.' });
+      return;
+    }
+
+    const parsed = parseJsonLoose(raw) as { questions?: unknown[] };
     const clean = (Array.isArray(parsed.questions) ? parsed.questions : [])
       .map((item, idx) => {
         const q = item as Record<string, unknown>;
-        const options = Array.isArray(q.options) ? q.options.slice(0, 4).map((o) => String(o)) : [];
-        if (options.length !== 4 || !q.question) return null;
-        const cIdx = Math.min(3, Math.max(0, Number(q.correctIndex) || 0));
+        const options = Array.isArray(q.options)
+          ? q.options.slice(0, 4).map((o) => String(o).trim()).filter(Boolean)
+          : [];
+        const questionText = typeof q.question === 'string' ? q.question.trim() : '';
+        if (options.length !== 4 || !questionText) return null;
+        const cIdxRaw = Number(q.correctIndex);
+        const cIdx = Number.isFinite(cIdxRaw) ? Math.min(3, Math.max(0, Math.round(cIdxRaw))) : 0;
         const probRaw = String(q.probability || 'High Probability');
         const probability = probRaw.includes('Medium')
           ? 'Medium Probability'
@@ -923,19 +1017,27 @@ CRITICAL RULES:
           id: `ai-${Date.now()}-${idx}`,
           subject,
           topic: String(q.topic || topic),
-          question: String(q.question),
+          question: questionText,
           options,
           correctIndex: cIdx,
-          explanation: String(q.explanation || ''),
+          explanation: String(q.explanation || '').trim(),
           probability,
           difficulty,
           source: 'AI Generated',
         };
       })
-      .filter(Boolean);
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    if (clean.length === 0) {
+      res.status(502).json({
+        error: 'Could not generate valid MCQs for this topic right now. Please tap retry.',
+      });
+      return;
+    }
 
     res.json({ questions: clean });
   } catch (err) {
+    console.error('[AI /api/ai/generate-questions error]', err);
     const mapped = getGeminiErrorMessage(err);
     res.status(mapped.status).json({ error: mapped.message });
   }

@@ -1,14 +1,27 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, ChevronRight, MessageSquare, PenLine, Sparkles, ArrowLeft } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  ChevronRight,
+  Loader2,
+  MessageSquare,
+  PenLine,
+  RotateCcw,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import {
   SUBJECTS,
   type AIContextPayload,
   type AppLanguage,
   type Question,
+  type StudyTopicNote,
   type SubjectName,
 } from '../types';
 import { STUDY_NOTES } from '../data/studyNotes';
-import { generateAIQuestions } from '../lib/api';
+import { askAITutor, generateAIQuestions } from '../lib/api';
 
 interface SubjectsViewProps {
   language: AppLanguage;
@@ -18,6 +31,24 @@ interface SubjectsViewProps {
   onOpenWriting?: (tab?: 'english' | 'mizo') => void;
 }
 
+type ChapterAction = 'explain_simply' | 'give_example' | 'normal_mcqs' | 'hard_mcqs';
+
+interface ChapterAIState {
+  loadingAction: ChapterAction | null;
+  error: string;
+  lastFailedAction: ChapterAction | null;
+  explanation: { mode: 'explain_simply' | 'give_example'; text: string } | null;
+  mcqSet: { difficulty: 'Normal' | 'Hard'; questions: Question[] } | null;
+}
+
+const EMPTY_CHAPTER_STATE: ChapterAIState = {
+  loadingAction: null,
+  error: '',
+  lastFailedAction: null,
+  explanation: null,
+  mcqSet: null,
+};
+
 export const SubjectsView: React.FC<SubjectsViewProps> = ({
   language,
   allQuestions,
@@ -26,9 +57,7 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
   onOpenWriting,
 }) => {
   const [selectedSubject, setSelectedSubject] = useState<SubjectName | null>(null);
-  const [genQuestions, setGenQuestions] = useState<Question[]>([]);
-  const [genLoading, setGenLoading] = useState(false);
-  const [genError, setGenError] = useState('');
+  const [chapterAI, setChapterAI] = useState<Record<string, ChapterAIState>>({});
 
   const subjectCounts = useMemo(() => {
     const map: Record<string, number> = {};
@@ -43,23 +72,89 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
     return STUDY_NOTES.filter((n) => n.subject === selectedSubject);
   }, [selectedSubject]);
 
-  const handleGenerate = async (topicTitle: string, difficulty: 'Normal' | 'Hard') => {
-    if (!selectedSubject) return;
-    setGenLoading(true);
-    setGenError('');
+  const updateChapterState = (noteId: string, patch: Partial<ChapterAIState>) => {
+    setChapterAI((prev) => ({
+      ...prev,
+      [noteId]: { ...(prev[noteId] || EMPTY_CHAPTER_STATE), ...patch },
+    }));
+  };
+
+  const handleExplain = async (note: StudyTopicNote, mode: 'explain_simply' | 'give_example') => {
+    updateChapterState(note.id, {
+      loadingAction: mode,
+      error: '',
+      lastFailedAction: null,
+    });
+    try {
+      const prompt =
+        mode === 'explain_simply'
+          ? `Explain "${note.title}" (${note.subject}) very simply for a Class 10 (HSLC) Mizoram Police Constable candidate using clear bullet points.`
+          : `Give 2–3 clear, real-world examples for "${note.title}" (${note.subject}) related to Mizoram or India, plus one quick exam tip.`;
+      const context = `Notes: ${note.title}\n${note.keyPoints.join('\n')}\nShortcuts: ${note.formulasOrShortcuts.join('\n')}`;
+      const { answer } = await askAITutor({
+        question: prompt,
+        language,
+        context,
+        mode,
+      });
+      if (!answer || !answer.trim()) {
+        throw new Error('AI returned an empty response. Please tap retry.');
+      }
+      updateChapterState(note.id, {
+        loadingAction: null,
+        explanation: { mode, text: answer },
+      });
+    } catch (err) {
+      updateChapterState(note.id, {
+        loadingAction: null,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to reach AI service right now. Please try again.',
+        lastFailedAction: mode,
+      });
+    }
+  };
+
+  const handleGenerate = async (note: StudyTopicNote, difficulty: 'Normal' | 'Hard') => {
+    const action: ChapterAction = difficulty === 'Hard' ? 'hard_mcqs' : 'normal_mcqs';
+    updateChapterState(note.id, {
+      loadingAction: action,
+      error: '',
+      lastFailedAction: null,
+    });
     try {
       const { questions } = await generateAIQuestions({
-        subject: selectedSubject,
-        topic: topicTitle,
+        subject: note.subject,
+        topic: note.title,
         language,
         difficulty,
-        count: difficulty === 'Hard' ? 5 : 10,
+        count: 10,
       });
-      setGenQuestions(questions);
+      if (!Array.isArray(questions) || questions.length === 0) {
+        throw new Error('No questions were returned. Please tap retry.');
+      }
+      updateChapterState(note.id, {
+        loadingAction: null,
+        mcqSet: { difficulty, questions },
+      });
     } catch (err) {
-      setGenError(err instanceof Error ? err.message : 'Unable to generate questions.');
-    } finally {
-      setGenLoading(false);
+      updateChapterState(note.id, {
+        loadingAction: null,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to generate questions right now. Please try again.',
+        lastFailedAction: action,
+      });
+    }
+  };
+
+  const handleRetryAction = (note: StudyTopicNote, action: ChapterAction) => {
+    if (action === 'explain_simply' || action === 'give_example') {
+      void handleExplain(note, action);
+    } else {
+      void handleGenerate(note, action === 'hard_mcqs' ? 'Hard' : 'Normal');
     }
   };
 
@@ -71,8 +166,7 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
             type="button"
             onClick={() => {
               setSelectedSubject(null);
-              setGenQuestions([]);
-              setGenError('');
+              setChapterAI({});
             }}
             className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
           >
@@ -135,6 +229,9 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
                 : language === 'Hindi'
                   ? note.summaryHindi
                   : note.summary;
+            const state = chapterAI[note.id] || EMPTY_CHAPTER_STATE;
+            const isBusy = state.loadingAction !== null;
+
             return (
               <article
                 key={note.id}
@@ -173,7 +270,7 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
 
                 <div>
                   <h3 className="text-xs font-bold text-[#0B1F44] uppercase tracking-wider mb-2">
-                    Formulas & Shortcuts
+                    Formulas &amp; Shortcuts
                   </h3>
                   <div className="space-y-1.5">
                     {note.formulasOrShortcuts.map((f, i) => (
@@ -187,52 +284,52 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
                   </div>
                 </div>
 
+                {/* Chapter AI Buttons */}
                 <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() =>
-                      onOpenAI({
-                        title: note.title,
-                        subject: note.subject,
-                        topic: note.title,
-                        content: `Notes: ${note.title}\n${note.keyPoints.join('\n')}\nShortcuts: ${note.formulasOrShortcuts.join('\n')}`,
-                        initialMode: 'explain_simply',
-                      })
-                    }
-                    className="min-h-[38px] px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] text-xs font-semibold cursor-pointer"
+                    disabled={isBusy}
+                    onClick={() => void handleExplain(note, 'explain_simply')}
+                    className="min-h-[38px] px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
+                    {state.loadingAction === 'explain_simply' && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
                     Explain Simply
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      onOpenAI({
-                        title: note.title,
-                        subject: note.subject,
-                        topic: note.title,
-                        content: `Notes: ${note.title}\n${note.keyPoints.join('\n')}`,
-                        initialMode: 'give_example',
-                      })
-                    }
-                    className="min-h-[38px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                    disabled={isBusy}
+                    onClick={() => void handleExplain(note, 'give_example')}
+                    className="min-h-[38px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
+                    {state.loadingAction === 'give_example' && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
                     Give Example
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleGenerate(note.title, 'Normal')}
-                    disabled={genLoading}
+                    disabled={isBusy}
+                    onClick={() => void handleGenerate(note, 'Normal')}
                     className="min-h-[38px] px-3 rounded-lg bg-[#0B1F44] hover:bg-[#102A5C] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
+                    {state.loadingAction === 'normal_mcqs' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
                     Generate 10 Questions
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleGenerate(note.title, 'Hard')}
-                    disabled={genLoading}
-                    className="min-h-[38px] px-3 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    disabled={isBusy}
+                    onClick={() => void handleGenerate(note, 'Hard')}
+                    className="min-h-[38px] px-3 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
+                    {state.loadingAction === 'hard_mcqs' && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
                     Generate Hard Questions
                   </button>
                   <button
@@ -252,49 +349,151 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
                     Ask AI
                   </button>
                 </div>
+
+                {/* Inline Loading Spinner */}
+                {state.loadingAction && (
+                  <div className="rounded-xl bg-blue-50 border border-blue-200 px-4 py-3.5 flex items-center gap-3 text-sm font-medium text-[#1D4ED8]">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>
+                      {state.loadingAction === 'normal_mcqs'
+                        ? `Generating questions... (10 MCQs with ${language} solutions)`
+                        : state.loadingAction === 'hard_mcqs'
+                          ? `Generating questions... (10 Hard MCQs with ${language} solutions)`
+                          : state.loadingAction === 'explain_simply'
+                            ? `Explaining simply in ${language}...`
+                            : `Generating real-life examples in ${language}...`}
+                    </span>
+                  </div>
+                )}
+
+                {/* Inline Error Message with Retry */}
+                {state.error && (
+                  <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm text-rose-800">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{state.error}</span>
+                    </div>
+                    {state.lastFailedAction && (
+                      <button
+                        type="button"
+                        onClick={() => handleRetryAction(note, state.lastFailedAction!)}
+                        className="min-h-[34px] px-3 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-900 text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Inline Explain Simply / Give Example Result */}
+                {state.explanation && (
+                  <div className="rounded-xl bg-[#F4F7FB] border border-[#DCE4F0] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#0B1F44]">
+                        {state.explanation.mode === 'explain_simply'
+                          ? `Simple Explanation (${language})`
+                          : `Examples & Exam Tip (${language})`}
+                      </h3>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenAI({
+                              title: note.title,
+                              subject: note.subject,
+                              topic: note.title,
+                              content: `Notes: ${note.title}\n${note.keyPoints.join('\n')}\nAI Response:\n${state.explanation?.text || ''}`,
+                              initialMode: 'answer',
+                            })
+                          }
+                          className="text-xs font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                        >
+                          Continue in Ask AI
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Close explanation"
+                          onClick={() => updateChapterState(note.id, { explanation: null })}
+                          className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
+                      {state.explanation.text}
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Generated 10 MCQs Result */}
+                {state.mcqSet && state.mcqSet.questions.length > 0 && (
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-[#0B1F44]">
+                        AI Generated {state.mcqSet.difficulty === 'Hard' ? 'Hard ' : ''}MCQs ({state.mcqSet.questions.length}) — {note.title}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => updateChapterState(note.id, { mcqSet: null })}
+                        className="text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Hide
+                      </button>
+                    </div>
+                    <div className="space-y-3">
+                      {state.mcqSet.questions.map((q, idx) => (
+                        <div
+                          key={q.id}
+                          className="bg-[#F8FAFC] border border-[#DCE4F0] rounded-xl p-4 space-y-2.5"
+                        >
+                          <div className="text-xs text-slate-500">
+                            Q{idx + 1} · {q.topic} · {q.probability}
+                          </div>
+                          <p className="text-sm font-semibold text-slate-900 leading-snug">
+                            {q.question}
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                            {q.options.map((opt, oIdx) => {
+                              const isCorrect = oIdx === q.correctIndex;
+                              return (
+                                <div
+                                  key={oIdx}
+                                  className={`px-3 py-2 rounded-lg border flex items-center justify-between gap-2 ${
+                                    isCorrect
+                                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-semibold'
+                                      : 'bg-white border-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  <span>
+                                    {String.fromCharCode(65 + oIdx)}. {opt}
+                                  </span>
+                                  {isCorrect && (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                          {q.explanation && (
+                            <p className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg px-3 py-2 leading-relaxed">
+                              <span className="font-bold text-[#0B1F44]">
+                                Solution ({language}):{' '}
+                              </span>
+                              {q.explanation}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </article>
             );
           })}
         </div>
-
-        {genLoading && (
-          <div className="bg-white border border-[#DCE4F0] rounded-2xl p-6 text-center text-sm text-[#1D4ED8] font-medium">
-            Generating fresh probable MCQs in {language}...
-          </div>
-        )}
-        {genError && (
-          <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-800">
-            {genError}
-          </div>
-        )}
-        {genQuestions.length > 0 && (
-          <div className="space-y-3">
-            <h2 className="text-base font-bold text-[#0B1F44]">AI Generated Practice Questions</h2>
-            {genQuestions.map((q, idx) => (
-              <div key={q.id} className="bg-white border border-[#DCE4F0] rounded-2xl p-4 space-y-2">
-                <div className="text-xs text-slate-500">
-                  Q{idx + 1} · {q.topic} · {q.probability}
-                </div>
-                <p className="text-sm font-semibold text-slate-900">{q.question}</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
-                  {q.options.map((opt, oIdx) => (
-                    <div
-                      key={oIdx}
-                      className={`px-3 py-2 rounded-lg border ${
-                        oIdx === q.correctIndex
-                          ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-semibold'
-                          : 'bg-slate-50 border-slate-200 text-slate-700'
-                      }`}
-                    >
-                      {String.fromCharCode(65 + oIdx)}. {opt}
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-slate-600 pt-1">{q.explanation}</p>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     );
   }
